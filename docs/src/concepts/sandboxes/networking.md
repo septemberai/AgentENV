@@ -19,6 +19,7 @@ policy can be set at creation and replaced later with an update request.
 | Sandbox | `network.denyOut` | Empty | Denied IPv4 CIDRs or IPs. Domains are not supported. |
 | Sandbox | `network.`<br>`allowPublicTraffic` | `true` | Whether proxied services are public. When `false`, requests require a traffic access token. |
 | Node | `[network.egress].`<br>`always_denied_cidrs` | Configured in AgentENV config file | CIDRs denied before sandbox policy. Sandbox `allowOut` cannot override them. |
+| Node | `[network.egress].`<br>`always_allowed_cidrs` | Empty | Exceptions to `always_denied_cidrs`. Traffic to them still goes through the sandbox's own policy. |
 
 ## Matching Rules
 

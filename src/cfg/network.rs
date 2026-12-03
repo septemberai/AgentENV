@@ -30,6 +30,11 @@ pub struct NetworkEgressConfig {
         "192.168.0.0/16",
     ])]
     pub always_denied_cidrs: Vec<String>,
+    /// Exceptions to `always_denied_cidrs`, such as one private service that
+    /// sandboxes must reach. Traffic to them is still judged by the sandbox's
+    /// own egress policy, and AgentENV's internal networks stay denied.
+    #[config(default = [])]
+    pub always_allowed_cidrs: Vec<String>,
 }
 
 #[derive(Debug, Config, Clone)]
@@ -54,6 +59,11 @@ impl NetworkConfig {
         for cidr in &config.egress.always_denied_cidrs {
             cidr.parse::<Ipv4Network>().with_context(|| {
                 format!("invalid network.egress.always_denied_cidrs entry {cidr:?}")
+            })?;
+        }
+        for cidr in &config.egress.always_allowed_cidrs {
+            cidr.parse::<Ipv4Network>().with_context(|| {
+                format!("invalid network.egress.always_allowed_cidrs entry {cidr:?}")
             })?;
         }
 
@@ -169,6 +179,7 @@ mod tests {
         let config = NetworkConfig {
             egress: NetworkEgressConfig {
                 always_denied_cidrs: vec!["127.0.0.0/8".to_string(), "169.254.0.0/16".to_string()],
+                always_allowed_cidrs: Vec::new(),
             },
             internal: NetworkInternalConfig {
                 host_interaction_cidr: "100.64.0.0/16".to_string(),

@@ -244,6 +244,7 @@ override them.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `always_denied_cidrs` | array of IPv4 CIDR strings | `["10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16"]` | Destination CIDRs that are always rejected from sandboxes before user egress policy is evaluated. Deployments can remove selected RFC1918 ranges when sandbox egress to those destinations is required. |
+| `always_allowed_cidrs` | array of IPv4 CIDR strings | `[]` | Exceptions to `always_denied_cidrs`, such as the subnet of one private service every sandbox must reach. Traffic to them is still judged by the sandbox's own egress policy, and AgentENV's internal networks (below) stay denied. |
 
 ## `[network.internal]`
 

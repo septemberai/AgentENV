@@ -19,7 +19,24 @@ const USER_EGRESS_CHAIN: &str = "AGENTENV-USER-EGRESS";
 const EGRESS_PROXY_CHAIN: &str = "AGENTENV-EGRESS-PROXY";
 const DOMAIN_INSPECTION_TCP_PORTS: &[u16] = &[80, 443];
 
-static PLATFORM_DENIED_CIDRS: OnceLock<Box<[Ipv4Network]>> = OnceLock::new();
+static PLATFORM_EGRESS_CIDRS: OnceLock<PlatformEgressCidrs> = OnceLock::new();
+
+/// Node-level egress ranges, parsed once from the validated config.
+struct PlatformEgressCidrs {
+    /// AgentENV's own networks: denied without exception.
+    internal: Box<[Ipv4Network]>,
+    /// `always_denied_cidrs`, less `allowed` below.
+    denied: Box<[Ipv4Network]>,
+    /// `always_allowed_cidrs`.
+    allowed: Box<[Ipv4Network]>,
+}
+
+fn parse_cidrs(cidrs: &[String]) -> Box<[Ipv4Network]> {
+    cidrs
+        .iter()
+        .filter_map(|cidr| cidr.parse::<Ipv4Network>().ok())
+        .collect()
+}
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub enum BaseSandboxNetworkPolicy {
@@ -200,24 +217,25 @@ impl SandboxNetworkPolicy {
     }
 
     fn is_absolutely_denied(&self, ip: Ipv4Addr) -> bool {
-        PLATFORM_DENIED_CIDRS
-            .get_or_init(|| {
-                let config = crate::cfg::ConfigManager::global_config();
-                let address_plan = super::NetworkAddressPlan::from_config(&config.network)
-                    .expect("validated network config should produce an address plan");
-                config
-                    .network
-                    .egress
-                    .always_denied_cidrs
-                    .iter()
-                    .chain(address_plan.internal_egress_denied_cidrs().iter())
-                    .filter_map(|cidr| cidr.parse::<Ipv4Network>().ok())
-                    .collect::<Vec<_>>()
-                    .into_boxed_slice()
-            })
-            .iter()
-            .any(|cidr| cidr.contains(ip))
+        let cidrs = PLATFORM_EGRESS_CIDRS.get_or_init(|| {
+            let config = crate::cfg::ConfigManager::global_config();
+            let address_plan = super::NetworkAddressPlan::from_config(&config.network)
+                .expect("validated network config should produce an address plan");
+            PlatformEgressCidrs {
+                internal: parse_cidrs(&address_plan.internal_egress_denied_cidrs()),
+                denied: parse_cidrs(&config.network.egress.always_denied_cidrs),
+                allowed: parse_cidrs(&config.network.egress.always_allowed_cidrs),
+            }
+        });
+        is_denied_by_node(cidrs, ip)
     }
+}
+
+fn is_denied_by_node(cidrs: &PlatformEgressCidrs, ip: Ipv4Addr) -> bool {
+    fn within(list: &[Ipv4Network], ip: Ipv4Addr) -> bool {
+        list.iter().any(|cidr| cidr.contains(ip))
+    }
+    within(&cidrs.internal, ip) || (within(&cidrs.denied, ip) && !within(&cidrs.allowed, ip))
 }
 
 pub(super) fn set_namespace_egress_policy(
@@ -237,6 +255,13 @@ fn configured_always_denied_cidrs() -> &'static [String] {
         .network
         .egress
         .always_denied_cidrs
+}
+
+fn configured_always_allowed_cidrs() -> &'static [String] {
+    &crate::cfg::ConfigManager::global_config()
+        .network
+        .egress
+        .always_allowed_cidrs
 }
 
 fn domain_matches(hostname: &str, pattern: &str) -> bool {
@@ -286,6 +311,7 @@ pub(super) fn initialize_namespace_egress_chain(
         guest_dns_ip,
         internal_egress_denied_cidrs,
         configured_always_denied_cidrs(),
+        configured_always_allowed_cidrs(),
     ));
     commands.extend([
         IptablesRestoreCommand::NewChain {
@@ -312,6 +338,7 @@ fn build_static_egress_commands(
     guest_dns_ip: Ipv4Addr,
     internal_egress_denied_cidrs: &[String],
     node_always_denied_cidrs: &[String],
+    node_always_allowed_cidrs: &[String],
 ) -> Vec<IptablesRestoreCommand> {
     let mut commands = Vec::new();
 
@@ -330,10 +357,25 @@ fn build_static_egress_commands(
 
     // Internal AgentENV networks are denied before user rules so a sandbox
     // cannot reach another sandbox's namespace or VM link addresses.
-    for cidr in internal_egress_denied_cidrs
-        .iter()
-        .chain(node_always_denied_cidrs.iter())
-    {
+    for cidr in internal_egress_denied_cidrs {
+        commands.push(append_egress_command(format!(
+            "-i tap0 -o vpeer -d {cidr} -j REJECT"
+        )));
+    }
+
+    // Exceptions to the node-level denies: the sandbox's own policy decides
+    // first (it may reject or accept), and what it leaves undecided is
+    // accepted here rather than falling through to the denies below.
+    for cidr in node_always_allowed_cidrs {
+        commands.push(append_egress_command(format!(
+            "-i tap0 -o vpeer -d {cidr} -j {USER_EGRESS_CHAIN}"
+        )));
+        commands.push(append_egress_command(format!(
+            "-i tap0 -o vpeer -d {cidr} -j ACCEPT"
+        )));
+    }
+
+    for cidr in node_always_denied_cidrs {
         commands.push(append_egress_command(format!(
             "-i tap0 -o vpeer -d {cidr} -j REJECT"
         )));
@@ -664,6 +706,7 @@ mod tests {
             Ipv4Addr::new(10, 1, 2, 1),
             &internal_egress_denied_cidrs,
             &denied_cidrs,
+            &[],
         );
 
         assert_eq!(
@@ -737,6 +780,7 @@ mod tests {
             Ipv4Addr::new(10, 1, 2, 1),
             &internal_egress_denied_cidrs,
             &denied_cidrs,
+            &[],
         );
 
         assert!(commands.iter().any(|command| {
@@ -745,6 +789,48 @@ mod tests {
         assert!(!commands.iter().any(
             |command| append_rule(command) == Some("-i tap0 -o vpeer -d 10.0.0.0/8 -j REJECT")
         ));
+    }
+
+    #[test]
+    fn build_static_rules_exempt_allowed_cidrs_after_internal_and_before_denied() {
+        let denied_cidrs = NetworkConfig::default().egress.always_denied_cidrs;
+        let internal_egress_denied_cidrs = vec!["10.11.0.0/16".to_string()];
+        let allowed_cidrs = vec!["10.20.16.0/20".to_string()];
+        let commands = build_static_egress_commands(
+            Ipv4Addr::new(10, 1, 2, 1),
+            &internal_egress_denied_cidrs,
+            &denied_cidrs,
+            &allowed_cidrs,
+        );
+        let position = |rule: &str| {
+            commands
+                .iter()
+                .position(|command| append_rule(command) == Some(rule))
+                .unwrap_or_else(|| panic!("missing rule {rule}"))
+        };
+
+        let internal = position("-i tap0 -o vpeer -d 10.11.0.0/16 -j REJECT");
+        let user_policy = position("-i tap0 -o vpeer -d 10.20.16.0/20 -j AGENTENV-USER-EGRESS");
+        let accept = position("-i tap0 -o vpeer -d 10.20.16.0/20 -j ACCEPT");
+        let hard_deny = position("-i tap0 -o vpeer -d 10.0.0.0/8 -j REJECT");
+
+        assert!(internal < user_policy);
+        assert!(user_policy < accept);
+        assert!(accept < hard_deny);
+    }
+
+    #[test]
+    fn node_denial_honours_exemptions_but_never_for_internal_networks() {
+        let cidrs = PlatformEgressCidrs {
+            internal: parse_cidrs(&["10.11.0.0/16".to_string()]),
+            denied: parse_cidrs(&["10.0.0.0/8".to_string()]),
+            allowed: parse_cidrs(&["10.20.16.0/20".to_string(), "10.11.0.0/24".to_string()]),
+        };
+
+        assert!(!is_denied_by_node(&cidrs, Ipv4Addr::new(10, 20, 17, 5)));
+        assert!(is_denied_by_node(&cidrs, Ipv4Addr::new(10, 20, 32, 5)));
+        assert!(is_denied_by_node(&cidrs, Ipv4Addr::new(10, 11, 0, 9)));
+        assert!(!is_denied_by_node(&cidrs, Ipv4Addr::new(8, 8, 8, 8)));
     }
 
     #[test]

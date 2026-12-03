@@ -1,0 +1,83 @@
+# AgentENV for SeptemberAI stage one: one engine host, one sandbox per user.
+#
+# Only what differs from config/default.toml is set here; every other key keeps
+# its default. Install it as $AENV_CONFIG_PATH (scripts/install.sh uses
+# /var/lib/aenv/config/config.toml). The values marked REPLACE come from the
+# infrastructure repo (Terraform outputs). They are deliberately not valid, so
+# the server refuses to start until each one is filled in.
+#
+# This repository is public: no secrets here. The API key lives in
+# $AENV_HOME/secrets/api-key (or AENV_API_KEY from the unit's EnvironmentFile),
+# and S3 credentials come from the instance role through credential_process.
+#
+# Runbook: septemberai/engine docs/agentenv.md.
+
+# Paused sandboxes, volumes and caches. Mount the dedicated EBS volume (daily
+# snapshots) here before the first start.
+home_path = "/var/lib/aenv"
+
+[machine]
+# Defaults for a sandbox created without explicit resources. The engine
+# template sets its own at build time (`aenv build --cpu 2 --memory 2048`).
+mem_size_mib = 2048
+vcpu_count = 2
+
+[sandbox_proxy]
+# Engines are reached as 8000-<sandboxID>.<domain>, on the private zone only.
+domains = ["REPLACE-engine-private-domain"]
+
+[network.egress]
+# The engine must reach Citadel at its private address (WIRING.md, call 4);
+# every other private range stays denied. List the subnets Citadel's tasks run
+# in, and nothing wider. An engine's own egress policy still applies.
+always_allowed_cidrs = ["REPLACE-citadel-private-subnet-cidr"]
+
+[network.internal]
+# AgentENV's own address pools. They must not overlap the VPC's CIDR, or
+# sandboxes cannot reach Citadel; change both here if the VPC uses 10.11/16 or
+# 10.12/16.
+host_interaction_cidr = "10.11.0.0/16"
+veth_cidr = "10.12.0.0/16"
+
+[orchestrator]
+# A request through the proxy resumes a paused engine (sandbox autoResume) and
+# gives it this long before it may pause again. Matches BAP's 900 s TTL.
+auto_resume_min_sandbox_timeout_secs = 900
+# Per-engine guest memory and CPU on the node's /metrics endpoint, for the
+# memory-per-engine measurement. The API port is reachable only from BAP.
+metrics_prometheus_enabled = true
+
+[snapshot]
+# Snapshot and volume records in S3 (WIRING.md, "Gaps to cover").
+repository_backend = "oss"
+
+[backend.oss]
+endpoint = "https://s3.ap-south-1.amazonaws.com"
+region = "ap-south-1"
+bucket = "REPLACE-engine-host-bucket"
+prefix = "agentenv/"
+addressing_style = "virtual"
+# The instance role, in the AWS credential_process JSON shape (AWS CLI v2).
+credential_process = "/usr/local/bin/aws configure export-credentials --format process"
+cache_max_size_gb = 20
+
+[ublk]
+# Keep the ublk daemon's metrics on the host.
+daemon_metrics_listen_addr = "127.0.0.1:9103"
+
+[image.cache]
+capacity_gb = 60
+
+[image.cache.remote_blocks]
+max_size_gb = 40
+
+[template_build]
+# Builds share the engine host, so keep the builder small and alone. Build the
+# engine template when few engines are running.
+max_concurrent_builds = 1
+builder_cpu_count = 4
+builder_memory_mb = 8192
+cache_size_mb = 32768
+
+[node_identity]
+node_id = "engine-host-1"
