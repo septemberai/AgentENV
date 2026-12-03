@@ -30,6 +30,9 @@ domains = ["REPLACE-engine-private-domain"]
 # The engine must reach Citadel at its private address (WIRING.md, call 4);
 # every other private range stays denied. List the subnets Citadel's tasks run
 # in, and nothing wider. An engine's own egress policy still applies.
+# This key exists only in this fork's server binary: the upstream release that
+# scripts/install.sh downloads does not apply it. Replace /usr/local/bin/server
+# with this fork's build (SEPTEMBERAI.md, "Answers for the host").
 always_allowed_cidrs = ["REPLACE-citadel-private-subnet-cidr"]
 
 [network.internal]
