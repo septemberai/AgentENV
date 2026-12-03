@@ -10,7 +10,7 @@
 # $AENV_HOME/secrets/api-key (or AENV_API_KEY from the unit's EnvironmentFile),
 # and S3 credentials come from the instance role through credential_process.
 #
-# Runbook: septemberai/engine docs/agentenv.md.
+# Runbook: septemberai/infrastructure docs/engine-host.md.
 
 # Paused sandboxes, volumes and caches. Mount the dedicated EBS volume (daily
 # snapshots) here before the first start.
