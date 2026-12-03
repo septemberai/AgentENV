@@ -29,9 +29,19 @@ The fork is public. Keep secrets, account ids and real hostnames out of it.
 
 ### 2. `deploy/september/`: config for one engine host
 
-- **What.** The launch host's `config.toml` and a systemd drop-in for
-  `aenv.service`. Configuration only: no code.
+- **What.** The launch host's `config.toml`, a systemd drop-in for
+  `aenv.service`, and a README on building and installing this fork's
+  `server`. Configuration only: no code.
 - **Upstream.** Not intended; it describes our deployment.
+
+### 3. Rust 1.100.1
+
+- **What.** `rust-toolchain.toml` pins the channel to `1.100.1` instead of
+  `stable`, and `deploy/docker/Dockerfile.agentenv` builds from
+  `rust:1.100.1-bookworm` instead of `rust:1-bookworm`. Every SeptemberAI
+  service runs on a pinned, current runtime; a moving `stable` would let two
+  builds of the same commit differ.
+- **Upstream.** Not intended as is; upstream may prefer `stable`.
 
 ## Not changed, on purpose
 

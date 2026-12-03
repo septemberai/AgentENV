@@ -5,7 +5,7 @@ ARG AENV_VIRTUALIZATION_MODE=kvm
 # (fat LTO, stripped); `release` keeps local and CI builds fast.
 ARG CARGO_PROFILE=release
 
-FROM rust:1-bookworm AS chef
+FROM rust:1.100.1-bookworm AS chef
 
 WORKDIR /build
 ENV CARGO_TARGET_DIR=/build/target
