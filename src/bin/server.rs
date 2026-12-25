@@ -10,7 +10,7 @@ use agentenv::overlaybd::OverlaybdP2pRuntime;
 use agentenv::sandbox::{FirecrackerPool, FirecrackerSandboxFactory, UblkDeviceManager};
 use agentenv::snapshot::{store_image_layers, SnapshotManager};
 use agentenv::template::TemplateBuilder;
-use agentenv::volume::{VolumeLimits, VolumeManager};
+use agentenv::volume::{VolumeLimits, VolumeManager, VolumeRecovery};
 use axum::serve::ListenerExt;
 use clap::Parser;
 use tokio::sync::oneshot;
@@ -93,6 +93,10 @@ async fn main() -> anyhow::Result<()> {
 
     agentenv::setup::ensure_environment(config, overlaybd_p2p.read_facade_address()).await?;
 
+    // Before anything creates a new work directory: every one found here belongs
+    // to a previous run that did not shut down cleanly.
+    let leftover_work_dirs = agentenv::sandbox::stop_leftover_sandboxes(config).await?;
+
     // Initialize the global ublk device manager (spawns daemon if configured).
     UblkDeviceManager::init_global_from_config_with_p2p_publish_url(
         config,
@@ -168,13 +172,33 @@ async fn main() -> anyhow::Result<()> {
         snapshot_manager,
         template_builder,
         Arc::new(image_resolver),
-        volume_manager,
+        Arc::clone(&volume_manager),
         observability,
         config.sandbox_proxy.domains.clone(),
         api_key,
     ));
     if let Err(error) = api_impl.recover_image_builds().await {
         warn!(error = %format_args!("{error:#}"), "build recovery unavailable; will retry after startup");
+    }
+    // Before the API listens, so a sandbox created by a new request is never
+    // mistaken for one the previous run lost.
+    let live_sandboxes = orchestrator.list_sandbox_ids().await?;
+    let mut volume_recovery = VolumeRecovery::plan(
+        volume_manager,
+        live_sandboxes.iter().map(ToString::to_string).collect(),
+        leftover_work_dirs,
+        config.cluster.scheduler_endpoint.is_none(),
+    )
+    .await?;
+    if !volume_recovery.run().await {
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                if volume_recovery.run().await {
+                    break;
+                }
+            }
+        });
     }
     let app = server::new(Arc::clone(&api_impl));
     let shutdown_orchestrator = Arc::clone(&orchestrator);

@@ -43,6 +43,38 @@ The fork is public. Keep secrets, account ids and real hostnames out of it.
   builds of the same commit differ.
 - **Upstream.** Not intended as is; upstream may prefer `stable`.
 
+### 4. Volumes of lost sandboxes are recovered at startup
+
+- **Why.** Upstream keeps no record of a running sandbox. If the server stops
+  suddenly, each awake engine's volume stays reserved by a sandbox that no
+  longer exists, so a replacement engine is refused with 409 forever, and
+  whatever the engine wrote since its last pause sits in a work directory that
+  nothing reads again. Firecracker also outlives the server
+  (`KillMode=process`).
+- **What.** Before the API listens, the server kills leftover Firecracker
+  processes, seals each lost engine's last writes into its volume, publishes the
+  volume and releases it. If anything does not add up, the volume stays reserved
+  with its files in place and recovery is retried every 30 seconds. The engine
+  itself is not restored: BAP creates a new one on the same volume.
+- **Where.** `src/volume/recovery.rs` (with unit tests),
+  `src/sandbox/firecracker/leftovers.rs` (with unit tests), `src/bin/server.rs`,
+  and the drive directory name shared through `src/types/extra_drive.rs`.
+  Documented in `docs/src/internals/architecture.md`, "Restart after a crash".
+- **On the host.** Never clear `/var/lib/aenv/firecracker-work` by hand after a
+  crash: it holds the only copy of the latest writes.
+- **Upstream.** Suitable. On a cluster it only touches volumes whose files are
+  on the node.
+
+### 5. `tap0` belongs to the server's user
+
+- **Why.** Each sandbox's `tap0` was created without an owner. Firecracker runs
+  as the server's user with no capabilities, and the launch host's kernel
+  (7.0.0-1021-aws) refuses it a tap without an owner, so no VM could start
+  ("Open tap device failed ... Operation not permitted").
+- **What.** `ip tuntap add` now passes the server's effective user id as `user`.
+- **Where.** `src/sandbox/network/slot.rs`, the only place that creates a tap.
+- **Upstream.** Suitable as is.
+
 ## Not changed, on purpose
 
 - **Auto-resume on proxied requests.** Already in v0.2.6: a request through the
@@ -63,7 +95,7 @@ Read from the code at v0.2.6 plus change 1. Paths are relative to the repo root.
 
 **a. API port.** `API_ADDR` defaults to `0.0.0.0:8000`
 (`src/bin/server.rs:86`); the server binds one TCP listener on it
-(`src/bin/server.rs:186`). The API and the sandbox proxy share that port: one
+(`src/bin/server.rs:210`). The API and the sandbox proxy share that port: one
 router serves both, and a middleware sends a request to the proxy when its
 `Host` is `<port>-<sandboxID>.<domain>` for a domain in
 `[sandbox_proxy].domains`, when its path starts with `/proxy/`, or when it

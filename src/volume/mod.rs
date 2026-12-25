@@ -14,8 +14,10 @@ use crate::repository::{Repository, RepositoryError};
 use crate::snapshot::OverlaybdLayerRef;
 
 mod catalog;
+mod recovery;
 pub use crate::types::VolumeMode;
 pub use catalog::{VolumeCatalog, VolumeRecordPage};
+pub use recovery::VolumeRecovery;
 
 pub const DEFAULT_VOLUME_SIZE_MB: u64 = 64 * 1024;
 pub const DEFAULT_VOLUME_PAGE_SIZE: usize = 100;

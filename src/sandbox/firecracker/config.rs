@@ -322,19 +322,21 @@ pub(super) fn logging_enabled(log_level: Option<&str>) -> bool {
     log_level.is_some_and(|level| !level.trim().is_empty())
 }
 
+pub(super) const FIRECRACKER_WORK_DIR_PREFIX: &str = "agentenv-fc-";
+
 pub(crate) fn create_firecracker_work_dir(work_dir: Option<&Path>) -> Result<TempDir> {
     match work_dir {
         Some(parent) => {
             fs::create_dir_all(parent)
                 .with_context(|| format!("create firecracker work_dir {}", parent.display()))?;
-            TempDir::with_prefix_in("agentenv-fc-", parent).with_context(|| {
+            TempDir::with_prefix_in(FIRECRACKER_WORK_DIR_PREFIX, parent).with_context(|| {
                 format!(
                     "create firecracker sandbox work directory under {}",
                     parent.display()
                 )
             })
         }
-        None => TempDir::with_prefix("agentenv-fc-")
+        None => TempDir::with_prefix(FIRECRACKER_WORK_DIR_PREFIX)
             .context("create firecracker sandbox work directory"),
     }
 }
