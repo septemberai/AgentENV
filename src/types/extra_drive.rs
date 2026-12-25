@@ -95,6 +95,11 @@ mod extra_drive_kind_serde {
     }
 }
 
+/// Where a sandbox keeps the live overlaybd state of one of its extra drives.
+pub(crate) fn extra_drive_runtime_dir(sandbox_work_dir: &Path, drive_id: &str) -> PathBuf {
+    sandbox_work_dir.join(format!("extra-drive-runtime-{drive_id}"))
+}
+
 impl ExtraDrive {
     pub fn try_new_overlaybd(
         drive_id: impl Into<String>,
@@ -178,7 +183,7 @@ impl ExtraDrive {
     }
 
     pub(crate) fn runtime_dir(&self, sandbox_work_dir: &Path) -> PathBuf {
-        sandbox_work_dir.join(format!("extra-drive-runtime-{}", self.drive_id()))
+        extra_drive_runtime_dir(sandbox_work_dir, self.drive_id())
     }
 
     pub(crate) fn attachment_symlink_name(&self) -> String {

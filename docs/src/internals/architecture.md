@@ -109,6 +109,18 @@ When `[ublk] recovery_enabled` is set (the default) and the kernel supports `UBL
 - Acknowledged writes survive a daemon crash only because the LSMT `group_commit_size` stays 0, so the upper and index files are updated before an I/O completes. Keep that invariant when changing the write path.
 - Devices created without user recovery cannot be recovered. A node upgrading from a release without this feature must drain its sandboxes before the first restart. The registry is lost if the node server itself crashes; persisting it in the per-sandbox runtime record is future work.
 
+#### Restart after a crash
+
+A running sandbox has no record on disk, so a server that stops without a graceful shutdown loses its running sandboxes. Their exclusive volumes are not lost. The next start does the following, before the API listens:
+
+1. `stop_leftover_sandboxes` (`src/sandbox/firecracker/leftovers.rs`) kills the Firecracker processes that outlived the server and lists their work directories. It runs before the ublk daemon starts, because the previous daemon cannot finish removing a device that a VM still holds open, and the new daemon refuses to start until the previous one is gone.
+2. `VolumeRecovery` (`src/volume/recovery.rs`) finds every exclusive volume reserved by a sandbox that was not restored. It seals the volume's live OverlayBD upper, which holds everything written since the last capture, into a layer of the volume, publishes the volume, and releases the reservation.
+3. The work directories are removed once their volumes are recovered.
+
+A new sandbox can then mount the volume. If a volume's files are inconsistent or publishing fails, the volume stays reserved, its files stay in place, an error is logged, and recovery is retried every 30 seconds. Without files in a work directory, the volume continues from its last capture. When `[cluster] scheduler_endpoint` is set, other nodes may own the unknown reservations, so only volumes with files in this node's work directories are recovered.
+
+What is recovered is what the guest's disk had received. Writes that were still in the guest's page cache are gone, as after a power cut, and the guest's filesystem replays its journal on the next mount. If the host itself loses power, writes in the host's page cache can be lost too.
+
 ### storage-util (`storage/util/`)
 
 Shared io_uring abstractions used by both ublk and overlaybd.
