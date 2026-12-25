@@ -374,12 +374,15 @@ impl Slot {
                 .context("Failed to set vpeer up")?;
         }
 
-        // Create tap0 interface (Tun/Tap)
+        // Create tap0 interface (Tun/Tap). Firecracker runs as this process's
+        // user without capabilities, and recent kernels refuse such a process
+        // a tap that has no owner.
+        let owner = nix::unistd::geteuid().to_string();
         let status = crate::privileges::run_with_scoped_capabilities(
             &[crate::privileges::CAP_NET_ADMIN],
             || {
                 Command::new("ip")
-                    .args(["tuntap", "add", "tap0", "mode", "tap"])
+                    .args(["tuntap", "add", "tap0", "mode", "tap", "user", &owner])
                     .status()
                     .context("Failed to execute ip tuntap")
             },
@@ -1378,7 +1381,9 @@ mod tests {
         let result = thread::spawn(move || {
             let netns = File::open(&netns_path).unwrap();
             nix::sched::setns(netns.as_fd(), CloneFlags::CLONE_NEWNET).unwrap();
-            let mut tap = open_tap0();
+            // Without capabilities, as Firecracker opens it.
+            let mut tap =
+                crate::privileges::run_with_scoped_capabilities(&[], || Ok(open_tap0())).unwrap();
             let mac = tap0_mac();
             let socket = std::net::UdpSocket::bind((local_ip, 0)).unwrap();
             socket

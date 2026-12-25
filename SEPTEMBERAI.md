@@ -65,6 +65,16 @@ The fork is public. Keep secrets, account ids and real hostnames out of it.
 - **Upstream.** Suitable. On a cluster it only touches volumes whose files are
   on the node.
 
+### 5. `tap0` belongs to the server's user
+
+- **Why.** Each sandbox's `tap0` was created without an owner. Firecracker runs
+  as the server's user with no capabilities, and the launch host's kernel
+  (7.0.0-1021-aws) refuses it a tap without an owner, so no VM could start
+  ("Open tap device failed ... Operation not permitted").
+- **What.** `ip tuntap add` now passes the server's effective user id as `user`.
+- **Where.** `src/sandbox/network/slot.rs`, the only place that creates a tap.
+- **Upstream.** Suitable as is.
+
 ## Not changed, on purpose
 
 - **Auto-resume on proxied requests.** Already in v0.2.6: a request through the
